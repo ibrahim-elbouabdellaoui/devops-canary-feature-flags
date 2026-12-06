@@ -23,6 +23,7 @@ LOCAL_URL = http://127.0.0.1:8080
 K8S_DIR = kubernetes/app
 INGRESS_FILE = kubernetes/ingress/ingress.yaml
 CANARY_FILE ?= kubernetes/flagger/canary.yaml
+COMPOSE_FILE = docker/docker-compose.yml
 
 # =====================================================
 # HELP
@@ -44,6 +45,10 @@ help:
 	@echo " make run            - Run Docker container"
 	@echo " make stop           - Stop Docker container"
 	@echo " make clean          - Remove selected container"
+	@echo " make compose-up     - Start Unleash and the API"
+	@echo " make unleash-up     - Start only Unleash and PostgreSQL"
+	@echo " make compose-down   - Stop local demo (keep data)"
+	@echo " make compose-logs   - Show local demo logs"
 	@echo ""
 	@echo "MINIKUBE:"
 	@echo " make start          - Start Minikube"
@@ -60,6 +65,7 @@ help:
 	@echo " make k8s-port-stable - Forward stable service"
 	@echo " make k8s-port-canary - Forward canary service"
 	@echo " make kind-port-canary - Forward static canary service"
+	@echo " make k8s-port-ingress - Forward NGINX Ingress"
 	@echo ""
 	@echo "INGRESS:"
 	@echo " make ingress-enable - Enable NGINX Ingress"
@@ -80,7 +86,8 @@ help:
 	@echo ""
 	@echo "TESTS:"
 	@echo " make test            - Test application"
-	@echo " make traffic         - Send 100 requests"
+	@echo " make traffic         - Send continuous traffic (Ctrl+C to stop)"
+	@echo " make traffic-once    - Send 100 requests"
 	@echo ""
 	@echo "CLEANUP:"
 	@echo " make clean-local     - Remove local containers"
@@ -101,12 +108,12 @@ build:
 	cd app && mvn clean package -DskipTests
 
 docker-build:
-	docker build -t $(APP_NAME):$(VERSION) ./app
+	docker build --build-arg APP_VERSION=$(VERSION) -t $(APP_NAME):$(VERSION) ./app
 
-build-v1:
+build-v1: build
 	$(MAKE) docker-build VERSION=v1
 
-build-v2:
+build-v2: build
 	$(MAKE) docker-build VERSION=v2
 
 images:
@@ -121,6 +128,19 @@ images:
 docker-build-all: build
 	docker build --build-arg APP_VERSION=v1 -t $(APP_NAME):v1 ./app
 	docker build --build-arg APP_VERSION=v2 -t $(APP_NAME):v2 ./app
+.PHONY: compose-up unleash-up compose-down compose-logs
+
+compose-up: build
+	docker compose -f $(COMPOSE_FILE) up --build -d
+
+unleash-up:
+	docker compose -f $(COMPOSE_FILE) up -d db unleash
+
+compose-down:
+	docker compose -f $(COMPOSE_FILE) down
+
+compose-logs:
+	docker compose -f $(COMPOSE_FILE) logs -f
 
 run:
 	docker run -d \
@@ -140,10 +160,14 @@ clean:
 # MINIKUBE
 # =====================================================
 
-.PHONY: start kind-load kind-up minikube-load
+.PHONY: start kind-load kind-up kind-context minikube-load
 
 start:
 	minikube start
+	kubectl config use-context minikube
+
+kind-context:
+	kubectl config use-context kind-$(KIND_CLUSTER)
 
 # Load Docker images into Kind
 kind-load:
@@ -187,7 +211,7 @@ k8s-status:
 	kubectl get endpoints -n $(NAMESPACE)
 
 # k8s-up: start build-v1 build-v2 minikube-load ingress-enable k8s-deploy
-k8s-up: start build-v1 build-v2 minikube-load ingress-enable flagger-install k8s-deploy
+k8s-up: unleash-up start build-v1 build-v2 minikube-load ingress-enable flagger-install k8s-deploy
 
 k8s-port-stable:
 	kubectl port-forward -n $(NAMESPACE) service/student-stable 8081:80
@@ -202,12 +226,15 @@ kind-port-canary:
 # NGINX INGRESS
 # =====================================================
 
-kind-up: docker-build-all kind-load k8s-deploy-kind k8s-status
+.PHONY: ingress-enable ingress-status ingress-deploy k8s-port-ingress
 
-.PHONY: ingress-enable ingress-status ingress-deploy
+kind-up: unleash-up docker-build-all kind-context kind-load k8s-deploy-kind k8s-status
 
 ingress-enable:
 	minikube addons enable ingress
+
+k8s-port-ingress:
+	kubectl port-forward -n $(INGRESS_NAMESPACE) service/ingress-nginx-controller 8080:80
 
 ingress-status:
 	kubectl get pods -n $(INGRESS_NAMESPACE)
@@ -230,6 +257,7 @@ flagger-install:
 		--create-namespace \
 		--set prometheus.install=true \
 		--set meshProvider=nginx
+	kubectl wait --for=condition=Established --timeout=60s crd/canaries.flagger.app
 
 flagger-status:
 	kubectl get pods -n $(INGRESS_NAMESPACE)
@@ -265,17 +293,17 @@ prometheus-query:
 # APPLICATION TESTS
 # =====================================================
 
-.PHONY: test traffic logs
+.PHONY: test traffic traffic-once logs
 
 test:
-	curl -s -H "Host: $(HOST)" $(LOCAL_URL)/api/version
+	curl -fsS -H "Host: $(HOST)" $(LOCAL_URL)/api/version
 	@echo ""
 
 traffic:
-	@for i in $$(seq 1 100); do \
-		curl -s -H "Host: $(HOST)" $(LOCAL_URL)/api/version; \
-		echo; \
-	done
+	@powershell -NoProfile -Command "while ($$true) { curl.exe -fsS -H 'Host: $(HOST)' '$(LOCAL_URL)/api/version'; Write-Output ''; Start-Sleep -Milliseconds 500 }"
+
+traffic-once:
+	@powershell -NoProfile -Command "1..100 | ForEach-Object { curl.exe -fsS -H 'Host: $(HOST)' '$(LOCAL_URL)/api/version'; Write-Output '' }"
 
 logs:
 	kubectl logs deployment/flagger \
@@ -289,6 +317,7 @@ logs:
 
 # Remove local Docker containers
 clean-local:
+	docker compose -f $(COMPOSE_FILE) down
 	-docker rm -f student-v1
 	-docker rm -f student-v2
 
@@ -300,6 +329,7 @@ clean-k8s:
 clean-docker-images:
 	-docker rmi $(APP_NAME):v1
 	-docker rmi $(APP_NAME):v2
+	-docker rmi $(APP_NAME):local
 
 # Remove application images from Minikube
 clean-minikube-images:

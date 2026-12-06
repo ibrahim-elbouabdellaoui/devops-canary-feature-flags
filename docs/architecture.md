@@ -1,36 +1,42 @@
 # Architecture du projet
 
-## Vue d'ensemble
+## Application
 
-Le projet **Student Management API** associe un déploiement **Canary (`v1` Stable / `v2` Canary)** sur Kubernetes à une gestion dynamique des fonctionnalités par **Unleash Feature Flags**.
+L'application Spring Boot expose une interface web à `/` et une API REST. Les
+étudiants de démonstration sont conservés en mémoire. `GET /api/version`
+indique la version v1 ou v2 intégrée à l'image.
 
-```text
-[ Navigateur / GUI (/) ]
-          │
-          ▼
-[ Kubernetes Services ]
-   ├── student-stable (v1) ──┐
-   └── student-canary (v2) ──┼──▶ [ Spring Boot 4.2 + Static UI ]
-                             │            │
-                             │            │ Polling (5s) + UnleashContext (userId)
-                             ▼            ▼
-                    [ ConfigMap / Secret ] ──▶ [ Unleash Server (:4242) ]
-                                                        │
-                                                        ▼
-                                                 [ PostgreSQL 15 ]
-```
+Unleash contrôle trois fonctionnalités : `new_student_search`,
+`new_student_dashboard` et `student_export`. Le SDK synchronise les flags toutes
+les cinq secondes et prend en compte le contexte utilisateur transmis par
+`userId` ou `X-User-Id`.
 
-## Composants principaux
+## Unleash et Compose
 
-1. **Application Spring Boot (`app/`)**
-   - `StudentController` : API REST (`/api/version`, `/api/features`, `/api/students`, `/api/students/search`, `/api/students/search/advanced`, `/api/students/dashboard`, `/api/students/export`).
-   - `FeatureFlagService` : SDK Java Unleash (`io.getunleash:unleash-client-java`) avec `UnleashContext` (`userId`) pour le ciblage et le déploiement progressif.
-   - `src/main/resources/static/` : interface graphique web servie directement par l'application sur `/`.
-2. **Serveur de Feature Flags (`docker/docker-compose.yml`)**
-   - `unleash-server` sur le port `4242` avec PostgreSQL 15 (`unleash-db`).
-   - Flags gérés : `new_student_search`, `new_student_dashboard`, `student_export`.
-3. **Déploiement Kubernetes (`kubernetes/app/`)**
-   - `namespace.yaml` : namespace `student-management`.
-   - `unleash-config.yaml` : `ConfigMap` (`UNLEASH_API_URL`) et `Secret` (`UNLEASH_API_TOKEN`).
-   - `deployment-stable.yaml` (`v1`) & `deployment-canary.yaml` (`v2`) : injectent la configuration Unleash via `envFrom`.
-   - `service-stable.yaml` & `service-canary.yaml` : exposent les deux versions sur le port `80` -> `8080`.
+`docker/docker-compose.yml` orchestre PostgreSQL, Unleash et l'API locale :
+
+- PostgreSQL stocke les données d'Unleash ;
+- Unleash est exposé sur le port `4242` ;
+- l'API locale est exposée sur le port `8080` et joint Unleash par le nom de
+  service Compose.
+
+`make unleash-up` démarre uniquement PostgreSQL et Unleash, pour les
+déploiements Kubernetes qui doivent utiliser le serveur Unleash local.
+
+## Déploiements Kubernetes
+
+`kubernetes/app/unleash-config.yaml` fournit l'URL Unleash via une ConfigMap et
+le jeton de développement via un Secret. Les deployments injectent ces valeurs
+avec `envFrom`.
+
+Deux parcours indépendants sont disponibles :
+
+- **Kind (`make kind-up`)** : déploie les versions stable et canary comme deux
+  deployments et services distincts. Ils peuvent être testés séparément par
+  port-forward ; ce parcours ne réalise pas de répartition progressive.
+- **Minikube et Flagger (`make k8s-up`)** : applique le deployment stable,
+  l'Ingress et la ressource `Canary`. Flagger gère le deployment candidat et
+  fait progresser le trafic selon les métriques Prometheus.
+
+Les images v1 et v2 reçoivent leur version à la construction. Le parcours
+Flagger modifie l'image du deployment cible afin de déclencher l'analyse.

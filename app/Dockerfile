@@ -11,7 +11,8 @@ COPY target/*.jar app.jar
 EXPOSE 8080
 
 # Configuration par défaut
-ENV APP_VERSION=v1
+ARG APP_VERSION=v1
+ENV APP_VERSION=${APP_VERSION}
 ENV SERVER_PORT=8080
 
 # Démarrer Spring Boot

@@ -28,5 +28,20 @@ services:
       db:
         condition: service_healthy
 
+  app:
+    build:
+      context: ../app
+    image: student-management:local
+    container_name: student-api
+    ports:
+      - "8080:8080"
+    environment:
+      APP_VERSION: v1
+      UNLEASH_API_URL: http://unleash:4242/api/
+      UNLEASH_API_TOKEN: default:development.unleash-insecure-api-token
+    depends_on:
+      unleash:
+        condition: service_started
+
 volumes:
   unleash-db-data:

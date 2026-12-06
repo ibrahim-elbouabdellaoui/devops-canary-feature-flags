@@ -1,93 +1,65 @@
-# Scénarios de test des Feature Flags (Étape 6)
+# Scénarios de test et résultats attendus
 
-Ce document décrit les scénarios de validation des 3 feature flags Unleash (`new_student_search`, `new_student_dashboard`, `student_export`) sur l'API Spring Boot et son interface graphique.
+## Flags Unleash
 
-## Prérequis
+Précondition : démarrer Unleash et l'API avec `make compose-up`, puis créer les
+flags dans le projet par défaut et les activer dans l'environnement de test.
 
-1. Démarrer PostgreSQL et Unleash Server :
-   ```powershell
-   cd C:\Users\amine\canary-feature-flags\student-management-api\docker
-   docker compose up -d
-   ```
-2. Démarrer l'application Spring Boot :
-   ```powershell
-   cd C:\Users\amine\canary-feature-flags\student-management-api\app
-   .\mvnw.cmd spring-boot:run
-   ```
-3. Ouvrir :
-   - **Interface graphique** : `http://localhost:8080`
-   - **Console Unleash** : `http://localhost:4242`
+| Flag | Endpoint | Désactivé | Activé |
+| --- | --- | --- | --- |
+| `new_student_search` | `GET /api/students/search/advanced?name=Sara&city=Casablanca` | `404` | `200`, résultat de Sara |
+| `new_student_dashboard` | `GET /api/students/dashboard` | `404` | `200`, données du tableau de bord |
+| `student_export` | `GET /api/students/export?format=csv` | `404` | `200`, export CSV |
 
----
+Consulter l'état de tous les flags avec `GET /api/features`. Le changement
+d'état doit être visible dans l'interface ou l'API après la synchronisation
+Unleash, sans redémarrer l'application.
 
-## Scénario 1 : Activation / Désactivation globale (ON / OFF)
+## Ciblage par identifiant utilisateur
 
-**Objectif** : Vérifier qu'une fonctionnalité peut être activée ou coupée instantanément (kill-switch) sans redémarrer l'application.
+Créer une stratégie Unleash de ciblage des identifiants `amine,sara` sur un flag
+activé, par exemple `new_student_dashboard`. Comparer les appels :
 
-| Flag Unleash | État OFF (attendu) | État ON (attendu) |
-|---|---|---|
-| `new_student_search` | `GET /api/students/search/advanced` → `404` | `200 OK` + résultats filtrés |
-| `new_student_dashboard` | `GET /api/students/dashboard` → `404` | `200 OK` + métriques KPI & graphiques |
-| `student_export` | `GET /api/students/export?format=csv` → `404` | `200 OK` + fichier `students.csv` / `students.json` |
-
-**Vérification PowerShell :**
 ```powershell
-Invoke-RestMethod "http://localhost:8080/api/features"
+curl.exe -i -H "X-User-Id: amine" "http://localhost:8080/api/students/dashboard"
+curl.exe -i -H "X-User-Id: omar" "http://localhost:8080/api/students/dashboard"
 ```
 
----
+Le résultat attendu est `200` pour un identifiant ciblé et `404` pour un
+identifiant non ciblé. `GET /api/features?userId=amine` permet aussi de vérifier
+les flags évalués pour ce contexte.
 
-## Scénario 2 : Ciblage d'utilisateurs (`userWithId`)
+## Deux versions dans Kind
 
-**Objectif** : Activer une nouvelle fonctionnalité uniquement pour des utilisateurs pilotes (`amine`, `sara`) avant le reste des utilisateurs (`omar`, anonyme).
+Précondition : le cluster Kind `tp-k8s` est actif et `make kind-up` a réussi.
 
-1. Dans Unleash (`http://localhost:4242`), ouvrir le flag `new_student_dashboard` (ou `student_export`).
-2. Activer l'environnement `development` et ajouter la stratégie **UserIDs** (`userWithId`) avec :
-   - `userIds`: `amine,sara`
-3. Attendre ~5 secondes (intervalle de synchronisation configuré dans `FeatureFlagService`).
-4. **Tester dans l'interface graphique (`http://localhost:8080`)** :
-   - Sélectionner **Contexte utilisateur (`X-User-Id`) = `amine`** → Le tableau de bord s'affiche (`200 OK`).
-   - Sélectionner **Contexte utilisateur (`X-User-Id`) = `omar`** → Le tableau de bord est verrouillé (`404`).
+1. `GET http://localhost:8081/api/version` retourne `v1`.
+2. `GET http://localhost:8082/api/version` retourne `v2`.
+3. Les deux endpoints protégés par Unleash répondent selon l'état du flag et
+   le contexte utilisateur.
 
-**Vérification PowerShell :**
+Ce parcours expose deux services distincts ; il ne réalise pas de progression
+automatique du trafic.
+
+## Canary progressif avec Flagger
+
+Précondition : `make k8s-up` a réussi, l'Ingress est accessible sur le port
+forward et du trafic est envoyé pendant l'analyse.
+
+1. Avant le changement, `GET /api/version` retourne `v1`.
+2. `make canary-v2` déclenche le déploiement de l'image v2.
+3. `make canary-watch` montre l'état de la ressource Canary.
+4. Pendant la progression, les réponses peuvent provenir de v1 ou v2.
+5. Si les métriques réussissent, Flagger promeut la v2 ; l'endpoint doit alors
+   retourner `v2`.
+
+La durée et les seuils dépendent de `interval`, `stepWeight` et `threshold`
+dans `kubernetes/flagger/canary.yaml`.
+
+## Tests automatisés
+
+Exécuter les tests du projet avec :
+
 ```powershell
-# Utilisateur ciblé (200 OK)
-Invoke-RestMethod "http://localhost:8080/api/students/dashboard" -Headers @{ "X-User-Id" = "amine" }
-
-# Utilisateur non ciblé (404 Not Found)
-Invoke-WebRequest "http://localhost:8080/api/students/dashboard" -Headers @{ "X-User-Id" = "omar" } -SkipHttpErrorCheck | Select-Object StatusCode
+mvn -f app/pom.xml test
 ```
-
----
-
-## Scénario 3 : Déploiement progressif (`flexibleRollout`)
-
-**Objectif** : Ouvrir progressivement une fonctionnalité (ex. `student_export` ou `new_student_search`) à 25 %, puis 50 %, puis 100 % des utilisateurs tout en garantissant la cohérence par utilisateur (*stickiness* sur `userId`).
-
-1. Dans Unleash, configurer la stratégie **Gradual rollout** (`flexibleRollout`) sur `student_export` :
-   - **Rollout** : `25%` (puis `50%`, puis `100%`)
-   - **Stickiness** : `userId`
-2. Vérifier avec plusieurs identifiants (`user-1` à `user-20`) :
-   - Un même `userId` reçoit toujours la même réponse (`200` ou `404`).
-   - En augmentant le pourcentage dans Unleash, le nombre d'utilisateurs ayant accès à `/api/students/export` augmente proportionnellement jusqu'à 100 %.
-
-**Vérification PowerShell sur un panel de 20 utilisateurs :**
-```powershell
-1..20 | ForEach-Object {
-    $uid = "user-$_"
-    $res = Invoke-RestMethod "http://localhost:8080/api/features?userId=$uid"
-    [PSCustomObject]@{
-        UserId = $uid
-        Export = $res.flags.student_export
-        Dashboard = $res.flags.new_student_dashboard
-        Search = $res.flags.new_student_search
-    }
-} | Format-Table -AutoSize
-```
-
----
-
-## Tests automatisés associés
-
-- [StudentControllerTest.java](file:///C:/Users/amine/canary-feature-flags/student-management-api/app/src/test/java/com/canary/student_management_api/StudentControllerTest.java)
-- [FeatureFlagScenariosTest.java](file:///C:/Users/amine/canary-feature-flags/student-management-api/app/src/test/java/com/canary/student_management_api/FeatureFlagScenariosTest.java)
