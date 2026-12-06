@@ -2,8 +2,9 @@ APP_NAME = student-management
 VERSION ?= v1
 CONTAINER_NAME = student-$(VERSION)
 PORT ?= 8080
+KIND_CLUSTER ?= tp-k8s
 
-.PHONY: build docker-build run stop clean logs
+.PHONY: build docker-build docker-build-all run stop clean logs kind-load kind-up minikube-load k8s-deploy k8s-status k8s-port-stable k8s-port-canary k8s-up
 
 build:
 	cd app && mvn clean package -DskipTests
@@ -12,6 +13,10 @@ docker-build: build
 	docker build \
 		-t $(APP_NAME):$(VERSION) \
 		./app
+
+docker-build-all: build
+	docker build -t $(APP_NAME):v1 ./app
+	docker build -t $(APP_NAME):v2 ./app
 
 run:
 	docker run -d \
@@ -37,6 +42,11 @@ logs:
 # Kubernetes configuration
 NAMESPACE = student-management
 
+# Load Docker images into Kind
+kind-load:
+	kind load docker-image $(APP_NAME):v1 --name $(KIND_CLUSTER)
+	kind load docker-image $(APP_NAME):v2 --name $(KIND_CLUSTER)
+
 # Load Docker images into Minikube
 minikube-load:
 	minikube image load student-management:v1
@@ -45,6 +55,7 @@ minikube-load:
 # Deploy Kubernetes resources
 k8s-deploy:
 	kubectl apply -f kubernetes/app/namespace.yaml
+	kubectl apply -f kubernetes/app/unleash-config.yaml
 	kubectl apply -f kubernetes/app/deployment-stable.yaml
 	kubectl apply -f kubernetes/app/service-stable.yaml
 	kubectl apply -f kubernetes/app/deployment-canary.yaml
@@ -65,3 +76,4 @@ k8s-port-canary:
 
 
 k8s-up: minikube-load k8s-deploy k8s-status
+kind-up: docker-build-all kind-load k8s-deploy k8s-status

@@ -24,8 +24,11 @@ spec:
           env:
             - name: APP_VERSION
               value: "v2"
-            - name: FEATURE_ADVANCED_SEARCH
-              value: "false"
+          envFrom:
+            - configMapRef:
+                name: unleash-config
+            - secretRef:
+                name: unleash-secret
           readinessProbe:
             httpGet:
               path: /actuator/health/readiness
