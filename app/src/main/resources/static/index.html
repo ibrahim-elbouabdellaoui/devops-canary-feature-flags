@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Student Management · Canary &amp; Feature Flags</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <div class="app-shell">
+        <!-- Header -->
+        <header class="topbar">
+            <div class="brand">
+                <div class="brand-icon" aria-hidden="true">SM</div>
+                <div>
+                    <h1>Student Management</h1>
+                    <p class="subtitle">Canary Deployment &amp; Unleash Feature Flags</p>
+                </div>
+            </div>
+
+            <div class="topbar-actions">
+                <div id="versionBadge" class="version-pill version-loading">
+                    <span class="dot"></span>
+                    <span id="versionText">Chargement...</span>
+                </div>
+                <div class="sync-pill" title="Synchronisation automatique avec Unleash toutes les 5 secondes">
+                    <span class="pulse-dot"></span>
+                    <span>Sync Unleash: 5s</span>
+                </div>
+                <button id="refreshAllBtn" class="btn btn-secondary" type="button">
+                    ↻ Actualiser
+                </button>
+                <a class="btn btn-ghost" href="http://localhost:4242" target="_blank" rel="noopener noreferrer">
+                    Unleash Console ↗
+                </a>
+            </div>
+        </header>
+
+        <!-- Feature Flags Live Status -->
+        <section class="flags-section" aria-label="État des Feature Flags Unleash">
+            <div class="section-header-inline">
+                <h2>Feature Flags Unleash</h2>
+                <div class="context-bar">
+                    <label for="userContextSelect" class="muted-text">Contexte utilisateur (<code>X-User-Id</code>) :</label>
+                    <select id="userContextSelect" class="context-select">
+                        <option value="">Anonyme (par défaut)</option>
+                        <option value="amine">amine</option>
+                        <option value="youssef">youssef</option>
+                        <option value="sara">sara</option>
+                        <option value="omar">omar</option>
+                        <option value="salma">salma</option>
+                        <option value="custom">Personnalisé...</option>
+                    </select>
+                    <input id="customUserInput" class="context-input hidden" type="text" placeholder="userId..." autocomplete="off">
+                    <span id="lastUpdatedLabel" class="muted-text">Dernière synchro : —</span>
+                </div>
+            </div>
+            <div class="flags-grid">
+                <article class="flag-card" id="flagCardSearch">
+                    <div class="flag-card-top">
+                        <code class="flag-key">new_student_search</code>
+                        <span class="flag-status-badge" id="flagBadgeSearch">—</span>
+                    </div>
+                    <p class="flag-desc">Recherche avancée combinée par nom et ville.</p>
+                    <span class="flag-endpoint">GET /api/students/search/advanced</span>
+                </article>
+
+                <article class="flag-card" id="flagCardDashboard">
+                    <div class="flag-card-top">
+                        <code class="flag-key">new_student_dashboard</code>
+                        <span class="flag-status-badge" id="flagBadgeDashboard">—</span>
+                    </div>
+                    <p class="flag-desc">Tableau de bord analytique et répartition par ville.</p>
+                    <span class="flag-endpoint">GET /api/students/dashboard</span>
+                </article>
+
+                <article class="flag-card" id="flagCardExport">
+                    <div class="flag-card-top">
+                        <code class="flag-key">student_export</code>
+                        <span class="flag-status-badge" id="flagBadgeExport">—</span>
+                    </div>
+                    <p class="flag-desc">Export téléchargeable des étudiants en CSV et JSON.</p>
+                    <span class="flag-endpoint">GET /api/students/export</span>
+                </article>
+            </div>
+        </section>
+
+        <!-- Student Dashboard (Gated by new_student_dashboard) -->
+        <section class="panel" id="dashboardSection">
+            <div class="panel-header">
+                <div>
+                    <h2>Tableau de bord analytique</h2>
+                    <p class="muted-text">Statistiques temps réel contrôlées par <code>new_student_dashboard</code></p>
+                </div>
+                <div class="panel-actions">
+                    <button id="testDashboardEndpointBtn" class="btn btn-ghost btn-sm" type="button">
+                        Tester /api/students/dashboard
+                    </button>
+                </div>
+            </div>
+
+            <div id="dashboardContent" class="dashboard-content hidden">
+                <div class="kpi-grid">
+                    <div class="kpi-card">
+                        <span class="kpi-label">Total Étudiants</span>
+                        <strong class="kpi-value" id="kpiTotalStudents">0</strong>
+                    </div>
+                    <div class="kpi-card">
+                        <span class="kpi-label">Villes Distinctes</span>
+                        <strong class="kpi-value" id="kpiTotalCities">0</strong>
+                    </div>
+                    <div class="kpi-card">
+                        <span class="kpi-label">Ville Principale</span>
+                        <strong class="kpi-value kpi-value-sm" id="kpiTopCity">—</strong>
+                    </div>
+                    <div class="kpi-card">
+                        <span class="kpi-label">Domaines Email</span>
+                        <strong class="kpi-value" id="kpiEmailDomainsCount">0</strong>
+                    </div>
+                </div>
+
+                <div class="charts-grid">
+                    <div class="chart-box">
+                        <h3>Répartition par ville</h3>
+                        <div id="cityChart" class="bar-chart"></div>
+                    </div>
+                    <div class="chart-box">
+                        <h3>Domaines email</h3>
+                        <div id="domainChart" class="domain-list"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div id="dashboardDisabled" class="feature-locked">
+                <div class="lock-icon" aria-hidden="true">🔒</div>
+                <div>
+                    <h3>Fonctionnalité désactivée via Unleash</h3>
+                    <p>Activez le flag <code>new_student_dashboard</code> dans Unleash pour débloquer les métriques et graphiques du tableau de bord.</p>
+                </div>
+            </div>
+        </section>
+
+        <!-- Search, Export & Students Directory -->
+        <section class="panel">
+            <div class="panel-header">
+                <div>
+                    <h2>Répertoire des étudiants</h2>
+                    <p class="muted-text">Consultation, recherche classique/avancée et export des données</p>
+                </div>
+
+                <!-- Export Toolbar (Gated by student_export) -->
+                <div class="export-toolbar" id="exportToolbar">
+                    <button id="exportCsvBtn" class="btn btn-primary btn-sm" type="button" disabled>
+                        ⬇ Exporter CSV
+                    </button>
+                    <button id="exportJsonBtn" class="btn btn-secondary btn-sm" type="button" disabled>
+                        ⬇ Exporter JSON
+                    </button>
+                    <button id="previewExportBtn" class="btn btn-ghost btn-sm" type="button" disabled>
+                        Aperçu
+                    </button>
+                    <button id="testExportEndpointBtn" class="btn btn-ghost btn-sm" type="button" title="Appeler l'endpoint pour observer la réponse HTTP">
+                        Tester endpoint
+                    </button>
+                </div>
+            </div>
+
+            <!-- Search Controls -->
+            <div class="search-grid">
+                <!-- Classic Search (V1 & V2) -->
+                <form id="classicSearchForm" class="search-box">
+                    <div class="search-box-header">
+                        <h3>Recherche classique</h3>
+                        <span class="tag tag-always">V1 &amp; V2</span>
+                    </div>
+                    <div class="input-row">
+                        <input
+                            id="classicNameInput"
+                            type="text"
+                            placeholder="Rechercher par nom (ex: Amine)..."
+                            autocomplete="off"
+                        >
+                        <button class="btn btn-primary" type="submit">Rechercher</button>
+                        <button id="resetSearchBtn" class="btn btn-ghost" type="button">Tout afficher</button>
+                    </div>
+                </form>
+
+                <!-- Advanced Search (Gated by new_student_search) -->
+                <form id="advancedSearchForm" class="search-box search-box-advanced">
+                    <div class="search-box-header">
+                        <h3>Recherche avancée</h3>
+                        <span id="advancedSearchTag" class="tag">new_student_search</span>
+                    </div>
+                    <div class="input-row">
+                        <input
+                            id="advNameInput"
+                            type="text"
+                            placeholder="Nom..."
+                            autocomplete="off"
+                        >
+                        <input
+                            id="advCityInput"
+                            type="text"
+                            placeholder="Ville (ex: Rabat)..."
+                            autocomplete="off"
+                        >
+                        <button id="advSearchSubmitBtn" class="btn btn-primary" type="submit">Filtrer</button>
+                        <button id="testAdvancedEndpointBtn" class="btn btn-ghost btn-sm" type="button" title="Tester /api/students/search/advanced">
+                            Tester
+                        </button>
+                    </div>
+                    <p id="advancedDisabledHint" class="hint-locked hidden">
+                        Flag <code>new_student_search</code> désactivé : l'endpoint retourne HTTP 404.
+                    </p>
+                </form>
+            </div>
+
+            <!-- Results Summary -->
+            <div class="table-meta">
+                <span id="studentsCountLabel" class="muted-text">0 étudiant(s) affiché(s)</span>
+                <span id="activeFilterLabel" class="muted-text"></span>
+            </div>
+
+            <!-- Students Table -->
+            <div class="table-wrapper">
+                <table class="students-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Étudiant</th>
+                            <th>Email</th>
+                            <th>Ville</th>
+                            <th class="text-right">Action</th>
+                        </tr>
+                    </thead>
+                    <tbody id="studentsTableBody">
+                        <tr>
+                            <td colspan="5" class="empty-cell">Chargement des étudiants...</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Live API Activity Log -->
+        <section class="panel panel-compact">
+            <div class="panel-header">
+                <div>
+                    <h2>Journal des appels API</h2>
+                    <p class="muted-text">Observation directe des réponses Spring Boot &amp; Unleash (200 / 404)</p>
+                </div>
+                <button id="clearLogsBtn" class="btn btn-ghost btn-sm" type="button">Effacer</button>
+            </div>
+            <div id="apiLogList" class="api-log-list">
+                <div class="api-log-empty">Aucun appel enregistré pour le moment.</div>
+            </div>
+        </section>
+    </div>
+
+    <!-- Student Detail / Export Preview Modal -->
+    <div id="modalBackdrop" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 id="modalTitle">Détails</h3>
+                <button id="closeModalBtn" class="btn btn-ghost btn-sm" type="button" aria-label="Fermer">✕</button>
+            </div>
+            <div id="modalBody" class="modal-body"></div>
+        </div>
+    </div>
+
+    <div id="toastContainer" class="toast-container" aria-live="polite"></div>
+
+    <script src="/app.js"></script>
+</body>
+</html>
